@@ -13,7 +13,7 @@ MD2Docs is a zero-build, single-page static web tool designed specifically for t
 ## Screenshots
 
 ### Google Docs Mode
-Inline styles on every element, boxed syntax-highlighted code, callout blocks, bordered tables, and **3× Retina PNG equations** that paste cleanly into Google Docs with `Cmd/Ctrl + V`.
+Inline styles on every element, boxed syntax-highlighted code, callout blocks, bordered tables, **native inline text for simple math** (numbers, Greek letters, exponents/subscripts), and **3× Retina PNG equations** for complex formulas that paste cleanly into Google Docs with `Cmd/Ctrl + V`.
 
 ![Google Docs Mode](docs/screenshots/google-docs-mode.png)
 
@@ -34,8 +34,8 @@ Inspect the exact inline-styled clipboard HTML (including Microsoft Office XML n
 | Feature | Google Docs Mode | Microsoft Word Mode |
 | :--- | :--- | :--- |
 | **Typography** | Arial (`11pt`), Docs heading hierarchy (`H1`–`H6`) | Calibri (`11pt`), Word heading colors & `mso-outline-level` |
-| **Math Equations (Default)** | **3× Retina PNG images** (rendered client-side via MathJax SVG &rarr; Canvas) | **Native MathML** (Word auto-converts to editable Office Math / OMML on paste) |
-| **Alternative Math Modes** | Editable Unicode + `<sup>`/`<sub>`, or Raw LaTeX (`$$...$$`) | 3× Retina PNG (great for Word Online), Editable Unicode, or Raw LaTeX |
+| **Math Equations (Default)** | **Smart Text + 3× PNG** (numbers, Greek letters, exponents/subscripts stay native text; complex & display formulas render as 3× Retina PNG) | **Native MathML** (Word auto-converts to editable Office Math / OMML on paste) |
+| **Alternative Math Modes** | Always PNG Images, Editable Unicode + `<sup>`/`<sub>`, or Raw LaTeX (`$$...$$`) | Smart Text + PNG (great for Word Online), Always PNG, Editable Unicode, or Raw LaTeX |
 | **Code Blocks** | Shaded bordered table, inline Highlight.js syntax colors, `&nbsp;` indentation | Same + Consolas font and `mso-border-alt` borders |
 | **Inline Code** | Monospace shaded inline `<span>` | Monospace shaded `<span>` with `mso-highlight` |
 | **Tables** | Explicit inline borders, column alignment, header shading, zebra striping | Same + Word `1pt` / `mso-border-alt` borders |
@@ -81,7 +81,7 @@ You can deep-link directly into a specific mode:
 | Parameter | Values | Example |
 | :--- | :--- | :--- |
 | `target` | `gdocs`, `word` | `?target=word` |
-| `math` | `png`, `mathml`, `unicode`, `latex` | `?target=gdocs&math=unicode` |
+| `math` | `png`, `png-all`, `mathml`, `unicode`, `latex` | `?target=gdocs&math=unicode` |
 | `view` | `rendered`, `html` | `?target=word&view=html` |
 | `sample` | `1` | `?sample=1` (loads built-in sample, ignoring `localStorage`) |
 

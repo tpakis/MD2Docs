@@ -34,9 +34,12 @@ Raw Markdown
   │
   ▼
 [4] Parallel Cached Math Rendering (renderMathExpression)
-    • 'png'     → MathJax.tex2svg() (fontCache: 'none') → Canvas (3× DPI) → PNG data URI
+    • 'png'     → Smart mode: renderSimpleInlineLatex() keeps simple inline math (numbers,
+                  Greek letters, variables, exponents/subscripts) as native text/HTML;
+                  complex inline & display formulas render via MathJax.tex2svg() → 3× PNG
+    • 'png-all' → Always renders every equation via MathJax.tex2svg() → Canvas (3× DPI) → PNG
     • 'mathml'  → MathJax.tex2mml() → clean W3C MathML (data-mjx-* stripped)
-    • 'unicode' → texToUnicodeHtml() (Greek, operators, fractions, <sup>/<sub>)
+    • 'unicode' → renderSimpleInlineLatex() / texToUnicodeHtml() (Greek, operators, sup/sub)
     • 'latex'   → Raw $...$ / $$...$$ in monospace
     • Injects results back into placeholders (avoiding nested <p><p> for display math)
   │
@@ -65,7 +68,7 @@ Both Google Docs and Microsoft Word parse `text/html` clipboard payloads with st
 | Stylesheets & classes | Ignores `<style>` blocks and `class="..."` | Every element receives explicit inline `style="..."` |
 | `<pre><code>` blocks | Drops background color, borders, and often collapses leading spaces | Wraps code in a bordered shaded `<table>`, maps Highlight.js tokens to inline `color:` styles, and preserves leading/consecutive spaces with `&nbsp;` and newlines with `<br>` |
 | `<blockquote>` | Drops `border-left` and background shading | Wraps quotes and GitHub Alerts (`[!NOTE]`, `[!TIP]`, etc.) in a single-cell `<table>` with `border-left: 3pt solid ...` and tinted background |
-| MathML (`<math>`) & `<svg>` | Drops `<svg>` entirely; turns `<math>` into garbled unformatted text | Renders LaTeX via `MathJax.tex2svg` (`fontCache: 'none'`) onto an offscreen `<canvas>` at 3× scale and embeds a transparent `data:image/png;base64,...` `<img>` with exact baseline `vertical-align` |
+| MathML (`<math>`) & `<svg>` | Drops `<svg>` entirely; turns `<math>` into garbled unformatted text | In default Smart mode (`png`), simple inline math (e.g. `0.067`, `α`, `β₁`, `10⁻⁵`, `d_k`) renders as native text/Unicode + `<sup>`/`<sub>` so it stays editable; complex & display formulas render via `MathJax.tex2svg` (`fontCache: 'none'`) onto a 3× `<canvas>` as transparent PNG `<img>` |
 | `<input type="checkbox">` | Drops form inputs completely | Replaces task list checkboxes with colored Unicode `☑` and `☐` spans |
 | Inline SVG `<img>` | Strips `data:image/svg+xml` images | Automatically rasterizes SVG data URIs to 2× PNG data URIs |
 

@@ -210,7 +210,7 @@ This sample demonstrates **bold**, *italic*, ~~strikethrough~~, ==highlighted te
 
 ## 1. Mathematical Formulation
 
-Given query $Q$, key $K$, and value $V$ matrices with head dimension \\(d_k\\), scaled dot-product attention is defined as:
+Given query $Q$, key $K$, and value $V$ matrices with head dimension \\(d_k\\), dropout $0.067$, and learning rate $\\alpha = 10^{-5}$, scaled dot-product attention is defined as:
 
 $$
 \\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^{\\top}}{\\sqrt{d_k}}\\right) V
@@ -658,35 +658,596 @@ def scaled_dot_product_attention(q, k, v, mask=None):
     }
   }
 
+  const INLINE_GREEK = {
+    alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε',
+    zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
+    lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
+    varrho: 'ϱ', sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'φ',
+    varphi: 'ϕ', chi: 'χ', psi: 'ψ', omega: 'ω',
+    Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+    Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω'
+  };
+
+  const INLINE_BLACKBOARD = {
+    R: 'ℝ', N: 'ℕ', Z: 'ℤ', Q: 'ℚ', C: 'ℂ', E: '𝔼', P: 'ℙ', F: '𝔽', H: 'ℍ', K: '𝕂'
+  };
+
+  const INLINE_BINARY_OPS = {
+    times: '×', cdot: '·', cdotp: '·', div: '÷', pm: '±', mp: '∓',
+    cup: '∪', cap: '∩', land: '∧', lor: '∨', oplus: '⊕', otimes: '⊗',
+    circ: '∘', star: '⋆', setminus: '∖', mid: '|'
+  };
+
+  const INLINE_RELATIONS = {
+    leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠',
+    approx: '≈', equiv: '≡', sim: '∼', simeq: '≃', cong: '≅', propto: '∝',
+    to: '→', rightarrow: '→', leftarrow: '←', leftrightarrow: '↔',
+    Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', mapsto: '↦',
+    in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', supset: '⊃', supseteq: '⊇',
+    perp: '⊥', parallel: '∥', ll: '≪', gg: '≫'
+  };
+
+  const INLINE_ATOMS = {
+    infty: '∞', partial: '∂', nabla: '∇', emptyset: '∅', varnothing: '∅',
+    forall: '∀', exists: '∃', neg: '¬', lnot: '¬', top: '⊤', bot: '⊥',
+    angle: '∠', dots: '…', ldots: '…', cdots: '⋯', bullet: '•',
+    ell: 'ℓ', hbar: 'ℏ', Re: 'ℜ', Im: 'ℑ', aleph: 'ℵ', prime: '′',
+    dagger: '†', ddagger: '‡', ast: '*', degree: '°',
+    lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉', langle: '⟨', rangle: '⟩'
+  };
+
+  const INLINE_FUNCS = new Set([
+    'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan',
+    'sinh', 'cosh', 'tanh', 'log', 'ln', 'exp', 'max', 'min', 'arg',
+    'det', 'dim', 'gcd', 'deg', 'mod', 'Pr', 'softmax', 'ReLU', 'sigmoid'
+  ]);
+
+  const INLINE_SIZING = new Set([
+    'left', 'right', 'big', 'Big', 'bigg', 'Bigg', 'bigl', 'bigr', 'Bigl', 'Bigr'
+  ]);
+
+  const INLINE_SPACE_CMDS = new Set(['quad', 'qquad', 'enspace', 'thinspace']);
+  const INLINE_TEXT_CMDS = new Set(['text', 'textrm', 'mathrm', 'mathsf', 'texttt', 'operatorname', 'textup', 'rm']);
+  const INLINE_BOLD_CMDS = new Set(['mathbf', 'boldsymbol', 'bm', 'textbf']);
+  const INLINE_ITALIC_CMDS = new Set(['mathit', 'textit']);
+
+  /**
+   * Parses simple flat inline LaTeX (numbers, Greek letters, variables, exponents/subscripts,
+   * basic operators/relations) into an AST. Returns null for any 2D/complex construct
+   * (\frac, \sqrt, \sum, \int, \hat, matrices, nested scripts, unknown commands) so the
+   * caller can render those as crisp PNG images instead.
+   */
+  function parseSimpleInlineLatex(tex) {
+    if (!tex || typeof tex !== 'string') return null;
+    const src = tex.trim();
+    if (!src) return null;
+    // Reject line breaks and alignment tabs immediately
+    if (src.includes('\\\\') || src.includes('&')) return null;
+
+    function skipSpaces(pos) {
+      while (pos < src.length && /\s/.test(src[pos])) pos++;
+      return pos;
+    }
+
+    function readBraceRaw(pos) {
+      pos = skipSpaces(pos);
+      if (src[pos] !== '{') return null;
+      pos++;
+      let depth = 1;
+      let raw = '';
+      while (pos < src.length && depth > 0) {
+        const ch = src[pos];
+        if (ch === '\\') {
+          const next = src[pos + 1];
+          if (!next) return null;
+          if ('%_$&{}#'.includes(next)) {
+            raw += next;
+            pos += 2;
+            continue;
+          }
+          if (',;:! '.includes(next)) {
+            raw += next === '!' ? '' : ' ';
+            pos += 2;
+            continue;
+          }
+          // Unknown nested command inside \text{...} -> fall back to PNG
+          return null;
+        }
+        if (ch === '{') {
+          depth++;
+          pos++;
+          continue;
+        }
+        if (ch === '}') {
+          depth--;
+          if (depth === 0) return { text: raw, pos: pos + 1 };
+          pos++;
+          continue;
+        }
+        raw += ch;
+        pos++;
+      }
+      return null;
+    }
+
+    function parseSingleAtom(pos, inScript) {
+      pos = skipSpaces(pos);
+      if (pos >= src.length) return null;
+
+      if (src[pos] === '{') {
+        const grp = parseSequence(pos + 1, '}', inScript);
+        if (!grp) return null;
+        return { nodes: grp.nodes, pos: grp.pos };
+      }
+
+      // Single token atom (for unbraced scripts like x^2, d_k, K^\top, 10^5)
+      const ch = src[pos];
+      if (ch === '\\') {
+        const cmdRes = parseCommand(pos, inScript);
+        if (!cmdRes) return null;
+        return { nodes: cmdRes.nodes, pos: cmdRes.pos };
+      }
+      if (/[0-9]/.test(ch)) {
+        return { nodes: [{ type: 'number', text: ch }], pos: pos + 1 };
+      }
+      if (/[a-zA-Z]/.test(ch)) {
+        return { nodes: [{ type: 'var', text: ch }], pos: pos + 1 };
+      }
+      if (ch === '+' || ch === '-') {
+        return { nodes: [{ type: 'sign', text: ch }], pos: pos + 1 };
+      }
+      if (ch === '*') {
+        return { nodes: [{ type: 'symbol', text: '*', kind: 'atom' }], pos: pos + 1 };
+      }
+      if (ch === '\'') {
+        return { nodes: [{ type: 'symbol', text: '′', kind: 'postfix' }], pos: pos + 1 };
+      }
+      return null;
+    }
+
+    function parseCommand(pos, inScript) {
+      // src[pos] === '\\'
+      if (pos + 1 >= src.length) return null;
+      const next = src[pos + 1];
+
+      // Single-character escaped symbols/spaces
+      if (!/[a-zA-Z]/.test(next)) {
+        if (next === '%') return { nodes: [{ type: 'symbol', text: '%', kind: 'postfix' }], pos: pos + 2 };
+        if (next === '$') return { nodes: [{ type: 'symbol', text: '$', kind: 'atom' }], pos: pos + 2 };
+        if (next === '{') return { nodes: [{ type: 'open', text: '{' }], pos: pos + 2 };
+        if (next === '}') return { nodes: [{ type: 'close', text: '}' }], pos: pos + 2 };
+        if (next === '_') return { nodes: [{ type: 'text', text: '_' }], pos: pos + 2 };
+        if (next === '|') return { nodes: [{ type: 'fence', text: '‖' }], pos: pos + 2 };
+        if (next === ',' || next === ';' || next === ':' || next === ' ') {
+          return { nodes: [{ type: 'space' }], pos: pos + 2 };
+        }
+        if (next === '!') return { nodes: [], pos: pos + 2 };
+        return null;
+      }
+
+      let end = pos + 1;
+      while (end < src.length && /[a-zA-Z]/.test(src[end])) end++;
+      const cmd = src.slice(pos + 1, end);
+      // In LaTeX, whitespace immediately after a control word terminates the command name
+      const nextPos = skipSpaces(end);
+
+      if (INLINE_SIZING.has(cmd)) {
+        // Handle invisible delimiter \left. or \right.
+        if ((cmd === 'left' || cmd === 'right') && src[nextPos] === '.') {
+          return { nodes: [], pos: nextPos + 1 };
+        }
+        return { nodes: [], pos: nextPos };
+      }
+
+      if (INLINE_SPACE_CMDS.has(cmd)) {
+        return { nodes: [{ type: 'space' }], pos: nextPos };
+      }
+
+      if (INLINE_TEXT_CMDS.has(cmd)) {
+        const raw = readBraceRaw(nextPos);
+        if (!raw) return null;
+        return { nodes: [{ type: 'text', text: raw.text }], pos: raw.pos };
+      }
+
+      if (INLINE_BOLD_CMDS.has(cmd)) {
+        if (src[nextPos] !== '{') return null;
+        const inner = parseSequence(nextPos + 1, '}', inScript);
+        if (!inner) return null;
+        return { nodes: [{ type: 'bold', children: inner.nodes }], pos: inner.pos };
+      }
+
+      if (INLINE_ITALIC_CMDS.has(cmd)) {
+        if (src[nextPos] !== '{') return null;
+        const inner = parseSequence(nextPos + 1, '}', inScript);
+        if (!inner) return null;
+        return { nodes: [{ type: 'italic', children: inner.nodes }], pos: inner.pos };
+      }
+
+      if (cmd === 'mathbb') {
+        const raw = readBraceRaw(nextPos);
+        if (!raw) return null;
+        const trimmed = raw.text.trim();
+        let mapped = '';
+        for (const ch of trimmed) {
+          if (!INLINE_BLACKBOARD[ch]) return null;
+          mapped += INLINE_BLACKBOARD[ch];
+        }
+        if (!mapped) return null;
+        return { nodes: [{ type: 'symbol', text: mapped, kind: 'atom' }], pos: raw.pos };
+      }
+
+      if (INLINE_GREEK[cmd]) {
+        return { nodes: [{ type: 'symbol', text: INLINE_GREEK[cmd], kind: 'atom' }], pos: nextPos };
+      }
+
+      if (INLINE_FUNCS.has(cmd)) {
+        return { nodes: [{ type: 'func', text: cmd }], pos: nextPos };
+      }
+
+      if (INLINE_BINARY_OPS[cmd]) {
+        return { nodes: [{ type: 'binop', text: INLINE_BINARY_OPS[cmd] }], pos: nextPos };
+      }
+
+      if (INLINE_RELATIONS[cmd]) {
+        return { nodes: [{ type: 'rel', text: INLINE_RELATIONS[cmd] }], pos: nextPos };
+      }
+
+      if (INLINE_ATOMS[cmd]) {
+        const kind = cmd === 'prime' || cmd === 'degree' ? 'postfix' : 'atom';
+        return { nodes: [{ type: 'symbol', text: INLINE_ATOMS[cmd], kind }], pos: nextPos };
+      }
+
+      // Unrecognized or 2D command (\frac, \sqrt, \sum, \int, \hat, \vec, \begin, etc.)
+      return null;
+    }
+
+    function parseSequence(pos, stopChar, inScript) {
+      const nodes = [];
+
+      while (pos < src.length) {
+        const ch = src[pos];
+
+        if (stopChar && ch === stopChar) {
+          return { nodes, pos: pos + 1 };
+        }
+
+        if (ch === '}') {
+          // Unexpected closing brace
+          return null;
+        }
+
+        if (/\s/.test(ch)) {
+          while (pos < src.length && /\s/.test(src[pos])) pos++;
+          nodes.push({ type: 'space' });
+          continue;
+        }
+
+        if (ch === '{') {
+          const grp = parseSequence(pos + 1, '}', inScript);
+          if (!grp) return null;
+          nodes.push(...grp.nodes);
+          pos = grp.pos;
+          continue;
+        }
+
+        if (ch === '^' || ch === '_') {
+          // Reject nested scripts (e.g. e^{x^2}, a_{b_c}) -> render as PNG
+          if (inScript) return null;
+          const scriptType = ch === '^' ? 'sup' : 'sub';
+          const atom = parseSingleAtom(pos + 1, true);
+          if (!atom || atom.nodes.length === 0) return null;
+
+          // Special case: ^\circ or ^{\circ} -> degree symbol °
+          if (
+            scriptType === 'sup' &&
+            atom.nodes.length === 1 &&
+            atom.nodes[0].type === 'binop' &&
+            atom.nodes[0].text === '∘'
+          ) {
+            nodes.push({ type: 'symbol', text: '°', kind: 'postfix' });
+          } else {
+            nodes.push({ type: scriptType, children: atom.nodes });
+          }
+          pos = atom.pos;
+          continue;
+        }
+
+        if (ch === '\\') {
+          const cmdRes = parseCommand(pos, inScript);
+          if (!cmdRes) return null;
+          nodes.push(...cmdRes.nodes);
+          pos = cmdRes.pos;
+          continue;
+        }
+
+        if (ch === '\'') {
+          let count = 0;
+          while (pos < src.length && src[pos] === '\'') {
+            count++;
+            pos++;
+          }
+          const primes = count === 1 ? '′' : count === 2 ? '″' : count === 3 ? '‴' : '′'.repeat(count);
+          nodes.push({ type: 'symbol', text: primes, kind: 'postfix' });
+          continue;
+        }
+
+        // Number literal (digits with optional decimal point)
+        if (/[0-9]/.test(ch)) {
+          let end = pos;
+          while (end < src.length && /[0-9]/.test(src[end])) end++;
+          if (src[end] === '.' && /[0-9]/.test(src[end + 1] || '')) {
+            end++;
+            while (end < src.length && /[0-9]/.test(src[end])) end++;
+          }
+          nodes.push({ type: 'number', text: src.slice(pos, end) });
+          pos = end;
+          continue;
+        }
+
+        // Single ASCII letter variable
+        if (/[a-zA-Z]/.test(ch)) {
+          nodes.push({ type: 'var', text: ch });
+          pos++;
+          continue;
+        }
+
+        if (ch === '+' || ch === '-') {
+          nodes.push({ type: 'sign', text: ch });
+          pos++;
+          continue;
+        }
+
+        if (ch === '=' || ch === '<' || ch === '>') {
+          nodes.push({ type: 'rel', text: ch });
+          pos++;
+          continue;
+        }
+
+        if (ch === '/') {
+          nodes.push({ type: 'slash', text: '/' });
+          pos++;
+          continue;
+        }
+
+        if (ch === '*') {
+          nodes.push({ type: 'symbol', text: '*', kind: 'atom' });
+          pos++;
+          continue;
+        }
+
+        if (ch === '(' || ch === '[') {
+          nodes.push({ type: 'open', text: ch });
+          pos++;
+          continue;
+        }
+
+        if (ch === ')' || ch === ']') {
+          nodes.push({ type: 'close', text: ch });
+          pos++;
+          continue;
+        }
+
+        if (ch === '|') {
+          nodes.push({ type: 'fence', text: '|' });
+          pos++;
+          continue;
+        }
+
+        if (',;:.!?%'.includes(ch)) {
+          nodes.push({ type: 'punct', text: ch });
+          pos++;
+          continue;
+        }
+
+        // Already-Unicode math/symbol characters (e.g. α, −, ×, °, ±, ≤, ≥)
+        if (ch.charCodeAt(0) >= 128) {
+          nodes.push({ type: 'symbol', text: ch, kind: 'atom' });
+          pos++;
+          continue;
+        }
+
+        // Anything unrecognized -> fall back to PNG
+        return null;
+      }
+
+      if (stopChar) return null; // Unclosed brace
+      return { nodes, pos };
+    }
+
+    const parsed = parseSequence(0, null, false);
+    if (!parsed || parsed.nodes.length === 0) return null;
+    return parsed.nodes;
+  }
+
+  function renderAstNodesToHtml(nodes, { inScript = false, upright = false } = {}) {
+    let html = '';
+
+    function prevNonSpace(idx) {
+      for (let k = idx - 1; k >= 0; k--) {
+        if (nodes[k].type !== 'space') return nodes[k];
+      }
+      return null;
+    }
+
+    function nextNonSpace(idx) {
+      for (let k = idx + 1; k < nodes.length; k++) {
+        if (nodes[k].type !== 'space') return nodes[k];
+      }
+      return null;
+    }
+
+    function appendSpace() {
+      if (html && !html.endsWith(' ')) html += ' ';
+    }
+
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const prev = prevNonSpace(i);
+      const next = nextNonSpace(i);
+
+      if (node.type === 'space') {
+        if (
+          prev &&
+          next &&
+          prev.type !== 'open' &&
+          prev.type !== 'sign' &&
+          prev.type !== 'rel' &&
+          prev.type !== 'binop' &&
+          next.type !== 'close' &&
+          next.type !== 'punct' &&
+          next.type !== 'sup' &&
+          next.type !== 'sub' &&
+          next.type !== 'rel' &&
+          next.type !== 'binop' &&
+          next.type !== 'sign' &&
+          !(next.type === 'symbol' && next.kind === 'postfix')
+        ) {
+          appendSpace();
+        }
+        continue;
+      }
+
+      if (node.type === 'number' || node.type === 'text') {
+        html += escapeHtml(node.text);
+        continue;
+      }
+
+      if (node.type === 'var') {
+        // Merge consecutive var nodes into one <i>...</i> span
+        let run = node.text;
+        while (i + 1 < nodes.length && nodes[i + 1].type === 'var') {
+          i++;
+          run += nodes[i].text;
+        }
+        html += upright ? escapeHtml(run) : `<i>${escapeHtml(run)}</i>`;
+        continue;
+      }
+
+      if (node.type === 'func') {
+        html += escapeHtml(node.text);
+        if (next && (next.type === 'var' || next.type === 'number' || next.type === 'symbol' || next.type === 'func')) {
+          appendSpace();
+        }
+        continue;
+      }
+
+      if (node.type === 'bold') {
+        html += `<strong>${renderAstNodesToHtml(node.children, { inScript, upright: true })}</strong>`;
+        continue;
+      }
+
+      if (node.type === 'italic') {
+        html += `<i>${renderAstNodesToHtml(node.children, { inScript, upright: true })}</i>`;
+        continue;
+      }
+
+      if (node.type === 'sup') {
+        html += `<sup>${renderAstNodesToHtml(node.children, { inScript: true, upright })}</sup>`;
+        continue;
+      }
+
+      if (node.type === 'sub') {
+        html += `<sub>${renderAstNodesToHtml(node.children, { inScript: true, upright })}</sub>`;
+        continue;
+      }
+
+      if (node.type === 'sign') {
+        const isUnary =
+          !prev ||
+          prev.type === 'open' ||
+          prev.type === 'rel' ||
+          prev.type === 'binop' ||
+          prev.type === 'sign' ||
+          prev.type === 'slash' ||
+          (prev.type === 'punct' && ',;:'.includes(prev.text));
+        if (isUnary || inScript) {
+          html += escapeHtml(node.text);
+        } else {
+          appendSpace();
+          html += `${escapeHtml(node.text)} `;
+        }
+        continue;
+      }
+
+      if (node.type === 'binop') {
+        const isUnaryPm =
+          (node.text === '±' || node.text === '∓') &&
+          (!prev || prev.type === 'open' || prev.type === 'rel' || (prev.type === 'punct' && ',;:'.includes(prev.text)));
+        if (isUnaryPm || inScript) {
+          html += escapeHtml(node.text);
+        } else {
+          appendSpace();
+          html += `${escapeHtml(node.text)} `;
+        }
+        continue;
+      }
+
+      if (node.type === 'rel') {
+        if (!prev) {
+          html += `${escapeHtml(node.text)} `;
+        } else if (inScript) {
+          html += escapeHtml(node.text);
+        } else {
+          appendSpace();
+          html += `${escapeHtml(node.text)} `;
+        }
+        continue;
+      }
+
+      if (node.type === 'punct') {
+        if (node.text === ',' || node.text === ';') {
+          const isThousandsSep =
+            node.text === ',' &&
+            prev &&
+            prev.type === 'number' &&
+            next &&
+            next.type === 'number' &&
+            nodes[i + 1] &&
+            nodes[i + 1].type === 'number';
+          if (inScript || isThousandsSep || !next) {
+            html += escapeHtml(node.text);
+          } else {
+            html += `${escapeHtml(node.text)} `;
+          }
+        } else if (node.text === ':') {
+          html += inScript || !next ? ':' : ': ';
+        } else {
+          html += escapeHtml(node.text);
+        }
+        continue;
+      }
+
+      if (node.type === 'open' || node.type === 'close' || node.type === 'fence' || node.type === 'slash' || node.type === 'symbol') {
+        html += escapeHtml(node.text);
+      }
+    }
+
+    return html.replace(/ {2,}/g, ' ').trim();
+  }
+
+  /**
+   * Renders simple inline LaTeX to clean native HTML (text, Unicode, <i>, <sup>, <sub>)
+   * or returns null if the expression requires full formula typesetting (PNG/MathML).
+   */
+  function renderSimpleInlineLatex(tex) {
+    const ast = parseSimpleInlineLatex(tex);
+    if (!ast) return null;
+    const html = renderAstNodesToHtml(ast, { inScript: false, upright: false });
+    return html || null;
+  }
+
   /**
    * Converts common LaTeX math into clean editable Unicode + <sup>/<sub> HTML.
    */
   function texToUnicodeHtml(tex) {
-    const GREEK = {
-      alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε',
-      zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
-      lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
-      varrho: 'ϱ', sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'φ',
-      varphi: 'ϕ', chi: 'χ', psi: 'ψ', omega: 'ω',
-      Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
-      Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω'
-    };
+    const GREEK = INLINE_GREEK;
 
     const SYMBOLS = {
-      times: '×', cdot: '·', cdotp: '·', div: '÷', pm: '±', mp: '∓',
-      leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠',
-      approx: '≈', equiv: '≡', sim: '∼', simeq: '≃', cong: '≅', propto: '∝',
-      infty: '∞', partial: '∂', nabla: '∇',
+      ...INLINE_BINARY_OPS,
+      ...INLINE_RELATIONS,
+      ...INLINE_ATOMS,
       sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮',
-      to: '→', rightarrow: '→', leftarrow: '←', leftrightarrow: '↔',
-      Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', mapsto: '↦',
-      in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', supset: '⊃', supseteq: '⊇',
-      cup: '∪', cap: '∩', emptyset: '∅', varnothing: '∅',
-      forall: '∀', exists: '∃', neg: '¬', land: '∧', lor: '∨',
-      top: '⊤', bot: '⊥', perp: '⊥', parallel: '∥', angle: '∠',
-      dots: '…', ldots: '…', cdots: '⋯', vdots: '⋮', ddots: '⋱',
-      star: '⋆', circ: '∘', bullet: '•', oplus: '⊕', otimes: '⊗',
-      ell: 'ℓ', hbar: 'ℏ', Re: 'ℜ', Im: 'ℑ', aleph: 'ℵ', prime: '′',
+      vdots: '⋮', ddots: '⋱',
       quad: '  ', qquad: '    ', ',': ' ', ';': ' ', ':': ' ', '!': ''
     };
 
@@ -696,9 +1257,7 @@ def scaled_dot_product_attention(q, k, v, mask=None):
     // Unwrap operatorname / text / mathrm / mathbf / mathit
     s = s.replace(/\\(?:operatorname|text|textrm|mathrm|mathsf|texttt)\{([^{}]*)\}/g, '$1');
     s = s.replace(/\\(?:mathbf|boldsymbol|bm)\{([^{}]*)\}/g, '<b>$1</b>');
-    s = s.replace(/\\mathbb\{R\}/g, 'ℝ').replace(/\\mathbb\{N\}/g, 'ℕ')
-         .replace(/\\mathbb\{Z\}/g, 'ℤ').replace(/\\mathbb\{Q\}/g, 'ℚ')
-         .replace(/\\mathbb\{C\}/g, 'ℂ').replace(/\\mathbb\{E\}/g, '𝔼');
+    s = s.replace(/\\mathbb\{([RNZQCEPFHK])\}/g, (_, ch) => INLINE_BLACKBOARD[ch] || ch);
     s = s.replace(/\\mathbb\{([^{}]*)\}/g, '$1');
 
     // Simple nested \frac{a}{b} (iterate up to 3 levels)
@@ -710,8 +1269,8 @@ def scaled_dot_product_attention(q, k, v, mask=None):
     // Standard math function names
     s = s.replace(/\\(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|exp|lim|sup|inf|max|min|arg|det|dim|gcd|Pr|deg|mod|softmax|Concat)\b/g, '$1');
 
-    // Escaped braces & spaces
-    s = s.replace(/\\\{/g, '{').replace(/\\\}/g, '}').replace(/\\([,;:! ])/g, (_, c) => SYMBOLS[c] ?? ' ');
+    // Escaped braces, percent, & spaces
+    s = s.replace(/\\%/g, '%').replace(/\\\{/g, '{').replace(/\\\}/g, '}').replace(/\\([,;:! ])/g, (_, c) => SYMBOLS[c] ?? ' ');
 
     // Replace Greek & symbol commands
     s = s.replace(/\\([a-zA-Z]+)/g, (_, cmd) => {
@@ -743,7 +1302,16 @@ def scaled_dot_product_attention(q, k, v, mask=None):
     const { tex, display } = item;
     const escapedTex = escapeHtml(tex);
 
-    if (mode === 'png') {
+    if (mode === 'png' || mode === 'png-all') {
+      // In Smart PNG mode, keep simple inline math (numbers, Greek letters, variables,
+      // exponents/subscripts) as clean native text instead of converting to PNG images.
+      if (mode === 'png' && !display) {
+        const inlineHtml = renderSimpleInlineLatex(tex);
+        if (inlineHtml !== null) {
+          return inlineHtml;
+        }
+      }
+
       const png = await renderMathToPng(tex, display);
       if (png) {
         if (display) {
@@ -767,6 +1335,12 @@ def scaled_dot_product_attention(q, k, v, mask=None):
     }
 
     if (mode === 'unicode') {
+      if (!display) {
+        const simpleInline = renderSimpleInlineLatex(tex);
+        if (simpleInline !== null) {
+          return simpleInline;
+        }
+      }
       const uni = texToUnicodeHtml(tex);
       if (display) {
         return `<p style="text-align: center; margin: 10pt 0; font-family: ${profile.mathSerifFamily}; font-size: 12pt; color: ${profile.textColor};">${uni}</p>`;
@@ -1463,7 +2037,8 @@ def scaled_dot_product_attention(q, k, v, mask=None):
 
   function getMathModeShortLabel(mode) {
     switch (mode) {
-      case 'png': return 'PNG equations';
+      case 'png': return 'smart text + PNG formulas';
+      case 'png-all': return 'PNG equations';
       case 'mathml': return 'native MathML equations';
       case 'unicode': return 'editable Unicode math';
       case 'latex': return 'raw LaTeX';
@@ -1492,9 +2067,11 @@ def scaled_dot_product_attention(q, k, v, mask=None):
     let hintHtml = '';
     if (!isWord) {
       if (state.mathMode === 'png') {
-        hintHtml = `<span class="info-dot"></span><span><strong>Google Docs mode:</strong> Inline CSS, boxed syntax-highlighted code, and <strong>3× Retina PNG equations</strong> for clean paste via <strong>Cmd/Ctrl+V</strong>.</span>`;
+        hintHtml = `<span class="info-dot"></span><span><strong>Google Docs mode:</strong> Simple inline math (numbers, Greek letters, exponents/subscripts) stays <strong>native text</strong>; complex formulas render as <strong>3× Retina PNGs</strong>.</span>`;
+      } else if (state.mathMode === 'png-all') {
+        hintHtml = `<span class="info-dot"></span><span><strong>Google Docs mode:</strong> Every inline and display equation is rendered as a <strong>3× Retina PNG image</strong> for clean paste via <strong>Cmd/Ctrl+V</strong>.</span>`;
       } else if (state.mathMode === 'mathml') {
-        hintHtml = `<span class="info-dot"></span><span><strong>Heads up:</strong> Google Docs does not natively import MathML on paste. Switch Math to <strong>Crisp PNG Image</strong> or <strong>Editable Unicode Text</strong> for best results.</span>`;
+        hintHtml = `<span class="info-dot"></span><span><strong>Heads up:</strong> Google Docs does not natively import MathML on paste. Switch Math to <strong>Smart (Text + PNG Formulas)</strong> or <strong>Editable Unicode Text</strong> for best results.</span>`;
       } else if (state.mathMode === 'unicode') {
         hintHtml = `<span class="info-dot"></span><span><strong>Google Docs mode:</strong> Equations are converted to <strong>editable Unicode text + sup/sub</strong> so you can edit them directly in Docs.</span>`;
       } else {
@@ -1504,7 +2081,9 @@ def scaled_dot_product_attention(q, k, v, mask=None):
       if (state.mathMode === 'mathml') {
         hintHtml = `<span class="info-dot"></span><span><strong>Microsoft Word mode:</strong> Uses Office XML formatting and <strong>native MathML</strong> — Word automatically converts equations into editable Word Equations on paste.</span>`;
       } else if (state.mathMode === 'png') {
-        hintHtml = `<span class="info-dot"></span><span><strong>Microsoft Word mode:</strong> Uses Office styling with <strong>3× Retina PNG equations</strong> (ideal for Word Online or exact layout preservation).</span>`;
+        hintHtml = `<span class="info-dot"></span><span><strong>Microsoft Word mode:</strong> Simple inline math stays <strong>native text</strong>; complex formulas render as <strong>3× Retina PNGs</strong> (great for Word Online).</span>`;
+      } else if (state.mathMode === 'png-all') {
+        hintHtml = `<span class="info-dot"></span><span><strong>Microsoft Word mode:</strong> Uses Office styling with <strong>3× Retina PNG images</strong> for every equation.</span>`;
       } else if (state.mathMode === 'unicode') {
         hintHtml = `<span class="info-dot"></span><span><strong>Microsoft Word mode:</strong> Equations are formatted as <strong>editable Unicode text + sup/sub</strong> in Cambria Math.</span>`;
       } else {
@@ -1700,7 +2279,7 @@ def scaled_dot_product_attention(q, k, v, mask=None):
         state.mathMode = DEFAULT_MATH_MODE[target];
       }
       const math = params.get('math');
-      if (['png', 'mathml', 'unicode', 'latex'].includes(math)) {
+      if (['png', 'png-all', 'mathml', 'unicode', 'latex'].includes(math)) {
         state.mathMode = math;
       }
       const view = params.get('view');

@@ -6,6 +6,7 @@
   // ============================================================================
 
   const STORAGE_KEY = 'mdtodocs_last_markdown_v1';
+  const THEME_STORAGE_KEY = 'mdtodocs_theme_v1';
 
   const DEFAULT_MATH_MODE = {
     gdocs: 'png',
@@ -14,8 +15,10 @@
 
   const state = {
     target: 'gdocs',        // 'gdocs' | 'word'
-    mathMode: 'png',        // 'png' | 'mathml' | 'unicode' | 'latex'
+    mathMode: 'png',        // 'png' | 'png-all' | 'mathml' | 'unicode' | 'latex'
     viewMode: 'rendered',   // 'rendered' | 'html'
+    theme: 'light',         // 'light' | 'dark'
+    themeFromUrl: false,
     renderedBodyHtml: '',   // Inline-styled body fragment (shown in preview)
     clipboardHtml: '',      // Final HTML written to clipboard for selected target
     plainText: '',          // Fallback text/plain
@@ -38,6 +41,7 @@
     copyBtn: document.getElementById('copy-btn'),
     copyBtnLabel: document.getElementById('copy-btn-label'),
     downloadDocBtn: document.getElementById('download-doc-btn'),
+    themeToggleBtn: document.getElementById('theme-toggle-btn'),
     pasteBtn: document.getElementById('paste-btn'),
     sampleBtn: document.getElementById('sample-btn'),
     clearBtn: document.getElementById('clear-btn'),
@@ -2268,6 +2272,79 @@ def scaled_dot_product_attention(q, k, v, mask=None):
       };
       reader.readAsText(file);
     });
+
+    if (els.themeToggleBtn) {
+      els.themeToggleBtn.addEventListener('click', toggleTheme);
+    }
+  }
+
+  // ============================================================================
+  // Theme Management (Chrome / OS prefers-color-scheme + Manual Toggle)
+  // ============================================================================
+
+  function getSystemTheme() {
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+    return 'light';
+  }
+
+  function getStoredTheme() {
+    try {
+      const stored = localStorage.getItem(THEME_STORAGE_KEY);
+      return stored === 'dark' || stored === 'light' ? stored : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    if (els.themeToggleBtn) {
+      const isDark = state.theme === 'dark';
+      const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+      els.themeToggleBtn.setAttribute('aria-pressed', String(isDark));
+      els.themeToggleBtn.setAttribute('aria-label', label);
+      els.themeToggleBtn.setAttribute('title', label);
+    }
+  }
+
+  function toggleTheme() {
+    const next = state.theme === 'dark' ? 'light' : 'dark';
+    state.themeFromUrl = false;
+    try {
+      // If toggling back to match Chrome/OS, clear override so live system tracking resumes
+      if (next === getSystemTheme()) {
+        localStorage.removeItem(THEME_STORAGE_KEY);
+      } else {
+        localStorage.setItem(THEME_STORAGE_KEY, next);
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+    applyTheme(next);
+  }
+
+  function initTheme() {
+    if (!state.themeFromUrl) {
+      const stored = getStoredTheme();
+      applyTheme(stored || getSystemTheme());
+    }
+
+    if (window.matchMedia) {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      const onSystemChange = (e) => {
+        if (!state.themeFromUrl && !getStoredTheme()) {
+          applyTheme(e.matches ? 'dark' : 'light');
+        }
+      };
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', onSystemChange);
+      } else if (typeof mql.addListener === 'function') {
+        mql.addListener(onSystemChange);
+      }
+    }
   }
 
   function applyUrlParams() {
@@ -2286,6 +2363,11 @@ def scaled_dot_product_attention(q, k, v, mask=None):
       if (view === 'rendered' || view === 'html') {
         state.viewMode = view;
       }
+      const theme = params.get('theme');
+      if (theme === 'dark' || theme === 'light') {
+        state.themeFromUrl = true;
+        applyTheme(theme);
+      }
       return params.get('sample') === '1';
     } catch (_) {
       return false;
@@ -2294,6 +2376,7 @@ def scaled_dot_product_attention(q, k, v, mask=None):
 
   function init() {
     const forceSample = applyUrlParams();
+    initTheme();
     bindEvents();
     updateTargetUI();
     updateViewModeUI();

@@ -27,6 +27,11 @@ Inspect the exact inline-styled clipboard HTML (including Microsoft Office XML n
 
 ![HTML Inspector](docs/screenshots/html-inspector.png)
 
+### Dark Mode
+Automatically follows your browser/OS color scheme (`prefers-color-scheme: dark`) and includes a top-bar toggle while keeping the document preview sheet true to white-page Google Docs / Word output.
+
+![Dark Mode](docs/screenshots/dark-mode.png)
+
 ---
 
 ## Target Comparison: Google Docs vs. Microsoft Word
@@ -83,6 +88,7 @@ You can deep-link directly into a specific mode:
 | `target` | `gdocs`, `word` | `?target=word` |
 | `math` | `png`, `png-all`, `mathml`, `unicode`, `latex` | `?target=gdocs&math=unicode` |
 | `view` | `rendered`, `html` | `?target=word&view=html` |
+| `theme` | `light`, `dark` | `?theme=dark` (overrides browser theme) |
 | `sample` | `1` | `?sample=1` (loads built-in sample, ignoring `localStorage`) |
 
 ---
